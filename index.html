@@ -1535,6 +1535,8 @@ function printBatchRecipe(){
     ? abbrev(sigWords[0])+' '+abbrev(sigWords[1])
     : sigWords[0]||recipeName;
   const shortLabel=prompt('Label name for print:', autoLabel);
+  // Blur focused element so the Enter key that dismissed the prompt doesn't re-click the button
+  if(document.activeElement) document.activeElement.blur();
   if(shortLabel===null) return; // user cancelled
 
   function fmtAmt(ozAmt, mult){
