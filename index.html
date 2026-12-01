@@ -275,10 +275,14 @@
       <button onclick="addVersionFromModal()" class="btn-outline btn-sm">+ New Version</button>
       <button id="rm-set-active-btn" onclick="setActiveVersion()" class="btn-outline btn-sm" style="color:#4CAF50;border-color:#4CAF50">★ Set as Active</button>
     </div>
-    <div id="rm-version-info" class="grid grid-cols-2 gap-3 mb-4">
+    <div id="rm-version-info" class="grid grid-cols-3 gap-3 mb-4">
       <div>
         <label class="section-header block mb-1">Version Label</label>
         <input id="rm-vlabel" class="input" placeholder="e.g. V1 - Original"/>
+      </div>
+      <div>
+        <label class="section-header block mb-1">Date Created</label>
+        <input id="rm-date-created" class="input" type="date"/>
       </div>
       <div>
         <label class="section-header block mb-1">Version Notes</label>
@@ -301,8 +305,10 @@
     <button onclick="addIngRowModal()" class="btn-outline btn-sm mt-2">+ Add Row</button>
     <div id="rm-metrics" class="grid grid-cols-4 gap-3 mt-5"></div>
     <div id="rm-abv-breakdown" class="hidden"></div>
-    <div class="flex gap-3 mt-5">
+    <div class="flex gap-3 mt-5" style="flex-wrap:wrap">
       <button onclick="saveVersionFromModal()" class="btn-gold flex-1">Save Version</button>
+      <button id="rm-print-batch-btn" onclick="printBatchRecipe()" class="btn-outline" style="color:#B39DDB;border-color:#B39DDB;display:none">🖨 Print Batch</button>
+      <button id="rm-print-recipe-btn" onclick="printSimpleRecipe()" class="btn-outline" style="color:#5BA4CF;border-color:#5BA4CF;display:none">🖨 Print Recipe</button>
       <button onclick="deleteVersionFromModal()" class="btn-danger">Delete Version</button>
       <button onclick="closeRecipeModal()" class="btn-outline">Close</button>
     </div>
@@ -406,7 +412,7 @@
             <div style="font-size:24px;margin-bottom:4px">🍺</div>
             <div style="font-weight:700;font-size:14px;color:#D4AC0D">Bar Inventory</div>
             <div style="color:#9BB0C8;font-size:12px;margin-top:4px">Drop CSV or click to browse</div>
-            <div style="color:#9BB0C8;font-size:11px;margin-top:4px"><span style="color:#E57373">Replaces</span> all current inventory items</div>
+            <div style="color:#9BB0C8;font-size:11px;margin-top:4px"><span style="color:#D4AC0D">Syncs</span> prices · keeps all existing items</div>
           </div>
           <!-- RESTAURANT INVENTORY -->
           <div id="inv-rest-zone" class="drop-zone"
@@ -475,6 +481,10 @@
               <div>
                 <label class="section-header block mb-1" style="font-size:10px">Menu Price ($)</label>
                 <input id="b-price" class="input" type="number" step="0.25" placeholder="0.00" oninput="recalcBuilder()"/>
+              </div>
+              <div>
+                <label class="section-header block mb-1" style="font-size:10px">Date Created</label>
+                <input id="b-date-created" class="input" type="date"/>
               </div>
               <div>
                 <label class="section-header block mb-1" style="font-size:10px">Version Notes</label>
@@ -653,6 +663,25 @@ const PKG_SIZE_LOOKUP = {
 };
 
 const _pkgKeys=Object.keys(PKG_SIZE_LOOKUP).sort((a,b)=>b.length-a.length);
+// Extract package size from an item name or cell that includes it
+// Handles: "Tito's 1L", "Bacardi 750ml", "Modelo 12oz", "Corona 12 fl oz", "1.75 Liter"
+function parseSizeFromName(name){
+  const n=(name||'').toLowerCase();
+  // ml first (before liter, so "750ml" doesn't partially match liter check)
+  const mlM=n.match(/(\d+(?:\.\d+)?)\s*ml\b/);
+  if(mlM){ const oz=Math.round(parseFloat(mlM[1])/29.5735*1000)/1000; if(oz>0&&oz<400) return oz; }
+  // Liter: 1L, 1.75 L, 1.75 liter, 1.75 litre
+  const lM=n.match(/(\d+(?:\.\d+)?)\s*(?:liter|litre|l\b)/);
+  if(lM){ const oz=Math.round(parseFloat(lM[1])*33.814*1000)/1000; if(oz>0&&oz<400) return oz; }
+  // fl oz (cans, bottles): "12 fl oz", "16.9 fl oz"
+  const flozM=n.match(/(\d+(?:\.\d+)?)\s*fl\.?\s*oz\b/);
+  if(flozM){ const v=parseFloat(flozM[1]); if(v>0&&v<400) return v; }
+  // Plain oz: "12oz", "12 oz", "750 oz" (sanity cap 400)
+  const ozM=n.match(/(\d+(?:\.\d+)?)\s*oz\b/);
+  if(ozM){ const v=parseFloat(ozM[1]); if(v>0&&v<400) return v; }
+  return null;
+}
+
 function lookupPkgSize(name){
   const n=(name||'').toLowerCase().trim();
   for(const k of _pkgKeys){ if(n.includes(k)) return PKG_SIZE_LOOKUP[k]; }
@@ -793,6 +822,9 @@ function launchApp(isDemo){
   initMobileMode();
   loadInventory().then(()=>{ loadRecipes(); });
   addBuilderRow(); addBuilderRow(); addBuilderRow();
+  // Pre-fill today's date in the builder
+  const dcField=document.getElementById('b-date-created');
+  if(dcField) dcField.value=new Date().toISOString().slice(0,10);
 
   // Auto-show import zones when a file is dragged anywhere on the page
   document.addEventListener('dragenter', e=>{
@@ -1203,6 +1235,7 @@ function recalcBuilder(){
   renderBuilderABVBreakdown();
 }
 
+function todayISO(){ return new Date().toISOString().slice(0,10); }
 function clearBuilder(){
   document.getElementById('b-name').value='';
   document.getElementById('b-vlabel').value='V1';
@@ -1210,6 +1243,7 @@ function clearBuilder(){
   const yf=document.getElementById('b-yield'); yf.value=''; delete yf.dataset.manual;
   document.getElementById('b-price').value='';
   document.getElementById('b-vnotes').value='';
+  document.getElementById('b-date-created').value=todayISO();
   builderRows=[]; addBuilderRow(); addBuilderRow(); addBuilderRow();
   recalcBuilder();
 }
@@ -1243,6 +1277,7 @@ async function saveBuilderRecipe(){
   const vlabel=document.getElementById('b-vlabel').value.trim()||'V1';
   const vnotes=document.getElementById('b-vnotes').value.trim();
   const cat=document.getElementById('b-cat').value;
+  const dateCreated=document.getElementById('b-date-created').value||todayISO();
 
   let groupId;
   const existing=recipes.find(r=>r.name===name);
@@ -1257,7 +1292,7 @@ async function saveBuilderRecipe(){
   const vnum=maxV+1;
   const {data:vdata,error:verr}=await sb.from('recipe_versions').insert({
     group_id:groupId,version_number:vnum,version_label:vlabel,is_active:(vnum===1),
-    serve_size_oz:serveOz,yield_oz:yieldOz,menu_price:menuPrice,notes:vnotes,
+    serve_size_oz:serveOz,yield_oz:yieldOz,menu_price:menuPrice,notes:vnotes,date_created:dateCreated,
   }).select().single();
   if(verr){alert('Error: '+verr.message);return;}
   const ings=builderRows.filter(r=>r.name&&parseFloat(r.amount)>0).map((r,i)=>{
@@ -1375,6 +1410,7 @@ function renderRecipes(list){
     const active=getActiveVersion(group);
     const m=calcVersionMetrics(active);
     return `<div class="card p-5" onclick="openRecipeModal('${group.id}')" style="cursor:pointer;transition:border .2s" onmouseover="this.style.borderColor='#D4AC0D'" onmouseout="this.style.borderColor='#2C3E50'">
+
       <div class="flex justify-between items-start mb-3">
         <div>
           <h3 style="font-weight:700;font-size:15px;line-height:1.3">${esc(group.name)}</h3>
@@ -1426,10 +1462,223 @@ function openRecipeModal(groupId){
   document.getElementById('rm-cat').textContent=modalRecipeGroup.category||'';
   document.getElementById('rm-error').classList.add('hidden');
   const rmYf=document.getElementById('rm-yield'); if(rmYf) delete rmYf.dataset.manual;
+  // Show Print Batch button only for swirl-type categories
+  const cat=(modalRecipeGroup.category||'').toLowerCase();
+  const isBatchCat=['swirl','craft','signature','sangria'].includes(cat);
+  const pbBtn=document.getElementById('rm-print-batch-btn');
+  if(pbBtn) pbBtn.style.display=isBatchCat?'':'none';
+  const prBtn=document.getElementById('rm-print-recipe-btn');
+  if(prBtn) prBtn.style.display=cat==='hand made cocktails'?'':'none';
   renderModalVersions(); renderModalIngredients();
   document.getElementById('recipe-modal').classList.remove('hidden');
 }
 function closeRecipeModal(){ document.getElementById('recipe-modal').classList.add('hidden'); modalRecipeGroup=null; modalABVOpen=false; const bd=document.getElementById('rm-abv-breakdown'); if(bd) bd.classList.add('hidden'); }
+
+/* ══════════════════════════════════════════════════════════
+   SIMPLE RECIPE PRINT (Hand Made Cocktails)
+══════════════════════════════════════════════════════════ */
+function printSimpleRecipe(){
+  if(!modalRecipeGroup) return;
+  const ver=modalRecipeGroup.versions[modalVersionIdx];
+  if(!ver) return;
+  const ings=ver.ingredients||[];
+  const name=modalRecipeGroup.name||'Recipe';
+  const yield_oz=ver.yield_oz||'';
+  const serve_oz=ver.serve_size_oz||'';
+  const notes=ver.notes||'';
+
+  const rows=ings.map(i=>{
+    const amt=i.amount_oz!=null?(Number.isInteger(parseFloat(i.amount_oz))?parseFloat(i.amount_oz):parseFloat(i.amount_oz).toFixed(2)):'';
+    const ing=i.ingredient_name||i.ingredient||i.name||'';
+    return `<tr>
+      <td style="padding:6px 16px 6px 0;font-weight:700;white-space:nowrap;width:70px;border-bottom:1px solid #e0e0e0">${amt} oz</td>
+      <td style="padding:6px 0;border-bottom:1px solid #e0e0e0">${ing}</td>
+    </tr>`;
+  }).join('');
+
+  const html=`<!DOCTYPE html><html><head><meta charset="UTF-8">
+  <title>${name}</title>
+  <style>
+    body{font-family:Arial,sans-serif;font-size:14px;color:#111;padding:36px 48px;max-width:600px;margin:0 auto}
+    h1{font-size:22px;margin:0 0 4px}
+    .meta{font-size:12px;color:#666;margin-bottom:20px}
+    table{width:100%;border-collapse:collapse;margin-bottom:16px}
+    .notes{font-size:13px;color:#444;border-left:3px solid #ccc;padding:6px 12px;margin-top:12px}
+    @media print{body{padding:24px 36px}@page{margin:0.5in}}
+  </style></head><body>
+  <h1>${name}</h1>
+  <div class="meta">${serve_oz?'Serve: '+serve_oz+' oz &nbsp;|&nbsp; ':''}${yield_oz?'Yield: '+yield_oz+' oz':''}</div>
+  <table>${rows}</table>
+  ${notes?`<div class="notes">${notes}</div>`:''}
+  <script>window.onload=function(){window.print();}<\/script>
+  </body></html>`;
+
+  const w=window.open('','_blank','width=640,height=700');
+  if(w){ w.document.write(html); w.document.close(); }
+}
+
+/* ══════════════════════════════════════════════════════════
+   BATCH RECIPE PRINT
+══════════════════════════════════════════════════════════ */
+function printBatchRecipe(){
+  if(!modalRecipeGroup) return;
+  const ver=modalRecipeGroup.versions[modalVersionIdx];
+  if(!ver) return;
+  const ings=ver.ingredients||[];
+  const recipeName=modalRecipeGroup.name||'Recipe';
+
+  // Auto short label: first 5 chars of first 2 significant words
+  const SKIP_WORDS=/^(swirl|base|craft|mix|batch|small|medium|large|hm|aqui|the|and|with|a|an)$/i;
+  const sigWords=recipeName.split(/\s+/).filter(w=>!SKIP_WORDS.test(w));
+  function abbrev(w){ return w.length>5 ? w.slice(0,5) : w; }
+  const autoLabel=sigWords.length>=2
+    ? abbrev(sigWords[0])+' '+abbrev(sigWords[1])
+    : sigWords[0]||recipeName;
+  const shortLabel=prompt('Label name for print:', autoLabel);
+  if(shortLabel===null) return; // user cancelled
+
+  function fmtAmt(ozAmt, mult){
+    const total = ozAmt * mult;
+    if(total <= 0) return '—';
+    if(total % 8 === 0) return (total/8) + (total/8===1?' cup':' cups');
+    if(mult===4 && total >= 8){
+      const cups = total/8;
+      if(Number.isInteger(cups)) return cups+(cups===1?' cup':' cups');
+      const whole=Math.floor(cups); const frac=cups-whole;
+      const fracStr=frac===0.5?'½':(frac===0.25?'¼':(frac===0.75?'¾':''));
+      return fracStr ? (whole>0?whole+' '+fracStr:fracStr)+' cups' : cups.toFixed(2)+' cups';
+    }
+    return (Number.isInteger(total)?total:total.toFixed(1))+' oz';
+  }
+
+  function yieldQts(mult){
+    const totalOz=ings.reduce((s,i)=>s+(parseFloat(i.amount_oz)||0),0)*mult;
+    const qts=totalOz/32;
+    return (Number.isInteger(qts)?qts:qts.toFixed(2))+' Qts';
+  }
+
+  function batchPage(mult, batchLabel, pageId){
+    const rows=ings.map((ing,ri)=>{
+      const amt=fmtAmt(parseFloat(ing.amount_oz)||0, mult);
+      const name=ing.ingredient_name||ing.ingredient||ing.name||'';
+      const pkg=ing.package_size||ing.pkg||'';
+      return `<tr>
+        <td class="e-amt" contenteditable="false" style="font-weight:700;white-space:nowrap;padding:5px 14px 5px 0;border-bottom:1px dashed #ccc;width:90px;vertical-align:top">${amt}</td>
+        <td class="e-ing" contenteditable="false" style="font-weight:700;padding:5px 0;border-bottom:1px dashed #ccc">${name}${pkg?'<span style="font-size:10px;font-weight:400"> ('+pkg+')</span>':''}</td>
+      </tr>`;
+    }).join('');
+
+    return `<div class="page" id="${pageId}">
+      <h1 class="e-title" contenteditable="false" style="text-align:center;font-size:28px;color:#2e7d32;font-family:Georgia,serif;margin:0 0 24px">${recipeName}</h1>
+
+      <div style="border:2px solid #aaa;margin-bottom:18px">
+        <div style="background:#b0bec5;padding:7px 14px;text-align:center">
+          <strong style="font-size:14px">${recipeName} <span style="font-weight:400;font-size:12px">(${batchLabel})</span></strong>
+        </div>
+      </div>
+
+      <div style="margin-bottom:14px">
+        <div style="background:#f48fb1;display:inline-block;padding:3px 10px;font-weight:700;font-size:13px;margin-bottom:8px">Step 1</div>
+        <div style="background:#fffde7;padding:10px 14px">
+          <div style="font-weight:700;margin-bottom:10px">Add the following ingredients to a 8 qt. clear Cambro:</div>
+          <table style="width:100%;border-collapse:collapse">${rows}</table>
+          <div style="margin-top:10px"><strong>Yield</strong>&nbsp;&nbsp;&nbsp;${yieldQts(mult)}</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:14px">
+        <div style="background:#f48fb1;display:inline-block;padding:3px 10px;font-weight:700;font-size:13px;margin-bottom:8px">Step 2:</div>
+        <div class="e-step2" contenteditable="false" style="background:#fffde7;padding:10px 14px;font-weight:700">Mix well and have Senior CHEF or Senior MANAGER check for accuracy</div>
+      </div>
+
+      <div style="margin-bottom:14px">
+        <div style="background:#f48fb1;display:inline-block;padding:3px 10px;font-weight:700;font-size:13px;margin-bottom:8px">Step 3:</div>
+        <div class="e-step3" contenteditable="false" style="background:#fffde7;padding:10px 14px;font-weight:700">Store in a 8 qt. clear Cambro with lid</div>
+      </div>
+
+      <div style="margin-bottom:14px">
+        <div style="background:#f48fb1;display:inline-block;padding:3px 10px;font-weight:700;font-size:13px;margin-bottom:8px">Step 4:</div>
+        <div style="background:#fffde7;padding:10px 14px;font-weight:700">Label &amp; Date:</div>
+      </div>
+
+      <div style="margin:16px 0 10px 20px">
+        <div style="font-weight:700;font-size:14px;margin-bottom:4px">Name: &nbsp;<span class="e-label" contenteditable="false">${shortLabel}</span></div>
+        <div style="font-weight:700;font-size:14px">Shelf Life: &nbsp;48 hours (2 days) from time made</div>
+      </div>
+
+      <div style="border:2px solid #333;width:200px;margin:8px auto;padding:10px 8px;text-align:center;font-family:Arial,sans-serif;line-height:1.7">
+        <div class="e-labelbox" contenteditable="false" style="font-weight:700;font-size:14px">${shortLabel}</div>
+        <div style="font-size:13px">9:30a</div>
+        <div style="font-size:13px">1/17-1/18</div>
+        <div style="font-size:13px">RW</div>
+      </div>
+
+      <div style="margin-top:18px">
+        <div style="background:#fff9c4;display:inline-block;padding:3px 10px;font-weight:700;font-size:13px;margin-bottom:6px">Note:</div>
+        <div class="e-note" contenteditable="false" style="background:#fffde7;padding:8px 14px;font-weight:700">Use measuring cups for exact portionings</div>
+      </div>
+
+      <div style="text-align:center;margin-top:14px;font-size:11px;color:#555;font-style:italic">O.M., Inc. - Confidential and Proprietary</div>
+    </div>`;
+  }
+
+  const html=`<!DOCTYPE html><html><head><meta charset="UTF-8">
+  <title>Batch Recipe — ${recipeName}</title>
+  <style>
+    *{box-sizing:border-box}
+    body{font-family:Arial,sans-serif;font-size:13px;color:#111;margin:0;padding:0}
+    .page{padding:36px 48px;page-break-after:always;max-width:720px;margin:0 auto}
+    .page:last-child{page-break-after:auto}
+    .editing [contenteditable]{outline:2px dashed #1976d2;border-radius:2px;cursor:text;background:rgba(25,118,210,0.04)}
+    .editing [contenteditable]:focus{outline:2px solid #1976d2;background:#e3f2fd}
+    #toolbar{background:#1a237e;color:#fff;padding:8px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:999;font-family:Arial,sans-serif}
+    #toolbar button{padding:5px 14px;border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:700}
+    #editBtn{background:#fff;color:#1a237e}
+    #printBtn{background:#43a047;color:#fff}
+    #toolbar span{font-size:12px;opacity:.8}
+    @media print{
+      #toolbar{display:none}
+      body{margin:0}
+      .page{padding:28px 36px}
+      @page{margin:0.5in}
+    }
+    @media screen{.page{border-bottom:3px solid #aaa;margin-bottom:30px}}
+  </style></head><body>
+  <div id="toolbar">
+    <button id="editBtn" onclick="toggleEdit()">✏️ Edit</button>
+    <button id="printBtn" onclick="window.print()">🖨 Print</button>
+    <span id="editHint" style="display:none">Click any highlighted field to edit it</span>
+  </div>
+  ${batchPage(1,'small batch','p1')}
+  ${batchPage(2,'medium batch','p2')}
+  ${batchPage(4,'large batch','p3')}
+  <script>
+  var editMode=false;
+  function toggleEdit(){
+    editMode=!editMode;
+    document.querySelectorAll('[contenteditable]').forEach(function(el){
+      el.contentEditable=editMode?'true':'false';
+    });
+    document.body.classList.toggle('editing',editMode);
+    document.getElementById('editBtn').textContent=editMode?'✅ Done Editing':'✏️ Edit';
+    document.getElementById('editHint').style.display=editMode?'':'none';
+    // Sync label name across all pages when done
+    if(!editMode){
+      var labels=document.querySelectorAll('.e-labelbox');
+      var nameSpans=document.querySelectorAll('.e-label');
+      var first=labels[0]?labels[0].textContent:null;
+      if(first){
+        labels.forEach(function(el){el.textContent=first;});
+        nameSpans.forEach(function(el){el.textContent=first;});
+      }
+    }
+  }
+  <\/script>
+  </body></html>`;
+
+  const w=window.open('','_blank','width=820,height=950');
+  if(w){ w.document.write(html); w.document.close(); }
+}
 
 function renderModalVersions(){
   if(!modalRecipeGroup) return;
@@ -1442,6 +1691,7 @@ function renderModalVersions(){
   if(ver){
     document.getElementById('rm-vlabel').value=ver.version_label||'V'+ver.version_number;
     document.getElementById('rm-vnotes').value=ver.notes||'';
+    document.getElementById('rm-date-created').value=ver.date_created||'';
     const isSwirl=(modalRecipeGroup.category||'').toLowerCase()==='swirl';
     document.getElementById('rm-serve').value=ver.serve_size_oz||(isSwirl?16:12);
     const ryf=document.getElementById('rm-yield');
@@ -1570,8 +1820,6 @@ function renderModalMetrics(ver){
   const costLbl=isSwirlCat?'Swirl Drink Cost':'Drink Cost';
   const cpozLbl=isSwirlCat?'Swirl Cost/oz':'Drink Cost/oz';
   const cogLbl=isSwirlCat?'Swirl COG':'COG';
-  // DEBUG: log what's being computed
-  console.log('renderModalMetrics cat=',modalRecipeGroup?.category,'isSwirlCat=',isSwirlCat,'yieldOz=',parseFloat(ver.yield_oz),'totalCost=',m.totalCost,'cpoz=',m.cpoz,'swirlCog=',m.swirlCog,'standaloneCog=',m.standaloneCog);
   document.getElementById('rm-metrics').innerHTML=`
     <div class="metric-box">
       <div class="metric-val" style="font-size:15px">$${fmtNum(m.totalCost||0,2)}</div><div class="metric-lbl">Recipe Cost</div>
@@ -1616,13 +1864,14 @@ async function saveVersionFromModal(){
   const serveOz=parseFloat(document.getElementById('rm-serve').value)||12;
   const yieldOz=parseFloat(document.getElementById('rm-yield').value)||null;
   const menuPrice=parseFloat(document.getElementById('rm-price').value)||null;
+  const dateCreated=document.getElementById('rm-date-created').value||null;
 
   try {
     let savedVersionId=null;
     if(modalVersionIdx>=0){
       const ver=modalRecipeGroup.versions[modalVersionIdx];
       savedVersionId=ver.id;
-      const {error:ue}=await sb.from('recipe_versions').update({version_label:vlabel,notes:vnotes,serve_size_oz:serveOz,yield_oz:yieldOz,menu_price:menuPrice}).eq('id',ver.id);
+      const {error:ue}=await sb.from('recipe_versions').update({version_label:vlabel,notes:vnotes,serve_size_oz:serveOz,yield_oz:yieldOz,menu_price:menuPrice,date_created:dateCreated}).eq('id',ver.id);
       if(ue) throw new Error(ue.message);
       const {error:de}=await sb.from('recipe_ingredients').delete().eq('version_id',ver.id);
       if(de) throw new Error(de.message);
@@ -1954,7 +2203,14 @@ async function importInventoryCSV(csvText, fileName, mode='replace'){
     }
     if(!unitCost||unitCost<=0) continue;
     
-    let size=iSize>=0?parseFloat(row[iSize])||null:null;
+    // Parse size column — may contain bare numbers (oz) or strings like "750 ml", "1.75 L", "12 oz"
+    let size=null;
+    if(iSize>=0){
+      const rawSz=(row[iSize]||'').trim();
+      const szFromStr=parseSizeFromName(rawSz); // handles ml/L/oz units in the cell
+      if(szFromStr) size=szFromStr;
+      else{ const v=parseFloat(rawSz); if(v>0&&v<400) size=v; } // bare number assumed oz, sanity cap
+    }
     // Try to parse size from "Report By" column (e.g. "Bottle (750 Milliliters)")
     if(!size && iReportBy>=0){
       const rb=(row[iReportBy]||'').trim();
@@ -1964,7 +2220,9 @@ async function importInventoryCSV(csvText, fileName, mode='replace'){
       else if(/\bquart\b/i.test(rb)) size=32;
       else if(/\bounce\b/i.test(rb)&&!/fl/i.test(rb)) size=1;
     }
-    // Fall back to name-based lookup (beers, etc.)
+    // Try to parse size embedded in the item name (e.g. "Tito's 1L", "Modelo 12oz", "Bacardi 750ml")
+    if(!size){ size=parseSizeFromName(name); }
+    // Fall back to name-based lookup table (beers, etc.)
     if(!size){ const looked=lookupPkgSize(name); if(looked) size=looked; }
     let abv=null;
     if(iAbv>=0){
@@ -1992,21 +2250,23 @@ async function importInventoryCSV(csvText, fileName, mode='replace'){
   let toDelete=[];
   if(mode==='merge'){
     const REST_KEEP=[
-      /lime/i,        // lime juice, fresh lime juice, limes, lime wedge, etc.
-      /lemon/i,       // lemon juice, fresh lemon juice, lemons, etc.
-      /soda/i,
-      /watermelon/i,
+      /agua\s*fresca/i,   // Agua Fresca - Aqui Lemonade
+      /aqui\s*lemonade/i,
+      /lemon/i,           // lemon juice, fresh lemons, etc.
+      /lime/i,            // lime juice, fresh limes, etc.
+      /orange/i,          // fresh oranges
+      /soda/i,            // sodas
     ];
     const allCSVNames=items.map(i=>i.item_name);
     const kept=items.filter(it=>REST_KEEP.some(rx=>rx.test(it.item_name.trim())));
-    if(!kept.length){showImportStatus(`No matching items found in restaurant CSV (filtered from ${allCSVNames.length} rows). Expected: lime juice, lemon juice, sodas, watermelon, limes, lemons.`,'error');return;}
+    if(!kept.length){showImportStatus(`No matching items found in restaurant CSV (filtered from ${allCSVNames.length} rows). Expected: Agua Fresca/Aqui Lemonade, lemon juice, lime juice, sodas, fresh lemons, fresh oranges.`,'error');return;}
     const keptNames=new Set(kept.map(i=>i.item_name.toLowerCase()));
     toDelete=allCSVNames.filter(n=>!keptNames.has(n.toLowerCase()));
     items.length=0; items.push(...kept);
   }
 
-  const modeLabel=mode==='merge'?'merge into':'replace';
-  if(!confirm(`${mode==='merge'?'Merge':'Replace'} inventory with ${items.length} items from "${fileName}"?${mode==='replace'?'\n\nThis will delete all existing inventory items.':''}`)) return;
+  const modeLabel=mode==='merge'?'merge into':'sync';
+  if(!confirm(`${mode==='merge'?'Merge':'Sync'} inventory with ${items.length} items from "${fileName}"?${mode==='replace'?'\n\nPrices will be updated. Manually-set ABV, package sizes, and categories are preserved. Items not in the CSV are kept as-is.':''}`)) return;
 
   showImportStatus(`${mode==='merge'?'Merging':'Importing'} ${items.length} items...`,'info');
   
@@ -2014,8 +2274,22 @@ async function importInventoryCSV(csvText, fileName, mode='replace'){
     if(demoMode){
       const now=new Date().toISOString();
       if(mode==='replace'){
-        const newInv=items.map(i=>({id:uuid4(),created_at:now,updated_at:now,...i}));
-        localStorage.setItem('ldb_inventory',JSON.stringify(newInv));
+        // Smart sync: preserve manually-set fields (ABV, package size, etc.)
+        let current=JSON.parse(localStorage.getItem('ldb_inventory')||'[]');
+        // Update price for existing, add new items (keep items not in CSV — may be used in old recipes)
+        items.forEach(incoming=>{
+          const existIdx=current.findIndex(c=>c.item_name.toLowerCase()===incoming.item_name.toLowerCase());
+          if(existIdx>=0){
+            const upd={unit_cost:incoming.unit_cost,updated_at:now};
+            // Fill in size/ABV only if currently blank — never overwrite manually-set values
+            if(!current[existIdx].package_size_oz && incoming.package_size_oz) upd.package_size_oz=incoming.package_size_oz;
+            if(current[existIdx].abv==null && incoming.abv!=null) upd.abv=incoming.abv;
+            current[existIdx]={...current[existIdx],...upd};
+          } else {
+            current.push({id:uuid4(),created_at:now,updated_at:now,...incoming});
+          }
+        });
+        localStorage.setItem('ldb_inventory',JSON.stringify(current));
       } else {
         // Merge: upsert by item_name, also delete filtered-out restaurant items
         let current=JSON.parse(localStorage.getItem('ldb_inventory')||'[]');
@@ -2035,10 +2309,26 @@ async function importInventoryCSV(csvText, fileName, mode='replace'){
       }
     } else {
       if(mode==='replace'){
-        await sb.from('inventory').delete().neq('id','00000000-0000-0000-0000-000000000000');
-        const batchSize=200;
-        for(let b=0;b<items.length;b+=batchSize){
-          await sb.from('inventory').insert(items.slice(b,b+batchSize));
+        // Smart sync: preserve manually-set fields (ABV, package size, etc.)
+        // Keep items not in CSV — they may be used in old recipes
+        const {data:existing,error:fetchErr}=await sb.from('inventory').select('id,item_name,package_size_oz,abv');
+        if(fetchErr) throw fetchErr;
+        const existMap=new Map((existing||[]).map(e=>[e.item_name.toLowerCase(),e]));
+        const now=new Date().toISOString();
+        // Update price for existing items, insert new ones
+        for(const item of items){
+          const existRow=existMap.get(item.item_name.toLowerCase());
+          if(existRow){
+            const upd={unit_cost:item.unit_cost,updated_at:now};
+            // Fill in size/ABV only if currently blank — never overwrite manually-set values
+            if(!existRow.package_size_oz && item.package_size_oz) upd.package_size_oz=item.package_size_oz;
+            if(existRow.abv==null && item.abv!=null) upd.abv=item.abv;
+            const {error:upErr}=await sb.from('inventory').update(upd).eq('id',existRow.id);
+            if(upErr) throw new Error(`Update failed for "${item.item_name}": ${upErr.message}`);
+          } else {
+            const {error:insErr}=await sb.from('inventory').insert(item);
+            if(insErr) throw new Error(`Insert failed for "${item.item_name}": ${insErr.message}`);
+          }
         }
       } else {
         // Delete items that were in the restaurant CSV but got filtered out
@@ -2513,6 +2803,7 @@ async function resetAndReimport2026(){
     alert('Error: '+e.message);
   }
 }
+
 
 </script>
 </body>
